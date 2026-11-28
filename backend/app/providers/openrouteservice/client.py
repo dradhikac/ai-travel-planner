@@ -5,6 +5,7 @@ import concurrent.futures
 import json
 import logging
 import math
+import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,6 +15,7 @@ import httpx
 
 from app.core.config import Settings, get_settings
 from app.core.retry import RetryPolicy, call_with_retry
+from app.providers.base import AdapterResult, ProviderAdapter, RouteRequest
 from app.providers.errors import ErrorCode, ProviderError, parse_retry_after
 from app.schemas.provider import RouteSummary, SourceInfo
 
@@ -611,3 +613,135 @@ def get_route(
     """Convenience module function for synchronous routing retrieval."""
     adapter = client or OpenRouteServiceClient()
     return adapter.get_route_sync(origin=origin, destination=destination, mode=mode)
+
+
+class OpenRouteServiceRoutingAdapter(
+    OpenRouteServiceClient,
+    ProviderAdapter[RouteRequest | dict[str, Any], RouteSummary],
+):
+    """ProviderAdapter implementation for OpenRouteService transit routing."""
+
+    name: str = "openrouteservice_routing"
+    capability: str = "route"
+
+    @property
+    def timeout(self) -> float:
+        """Configured timeout in seconds for OpenRouteService requests."""
+        return float(self.settings.OPENROUTESERVICE_TIMEOUT_SECONDS)
+
+    @property
+    def source(self) -> SourceInfo:
+        """SourceInfo template with official OpenRouteService attribution."""
+        is_mock = (
+            self.settings.PROVIDER_MODE == "mock"
+            or self.settings.ROUTING_PROVIDER_MODE == "mock"
+        )
+        return SourceInfo(
+            provider="OpenRouteService",
+            url=self.settings.OPENROUTESERVICE_BASE_URL,
+            attribution=(
+                "Directions powered by OpenRouteService | Data © OpenStreetMap"
+            ),
+            fetched_at=datetime.now(UTC),
+            data_origin="mock" if is_mock else "live",
+        )
+
+    def is_available(self) -> bool:
+        """Return False when OPENROUTESERVICE_API_KEY is missing in live mode."""
+        is_mock = (
+            self.settings.PROVIDER_MODE == "mock"
+            or self.settings.ROUTING_PROVIDER_MODE == "mock"
+        )
+        if is_mock:
+            return True
+        key = self.settings.OPENROUTESERVICE_API_KEY
+        return bool(key and key.strip())
+
+    async def call(
+        self,
+        request: RouteRequest | dict[str, Any] | Any,
+    ) -> AdapterResult[RouteSummary]:
+        """Execute route calculation and return standardized AdapterResult envelope."""
+        # 1. Availability check
+        if not self.is_available():
+            raise ProviderError(
+                message="OpenRouteService API key is missing or unconfigured.",
+                code=ErrorCode.AUTHENTICATION_FAILED,
+                provider="OpenRouteService",
+                retryable=False,
+                safe_message="Routing service unavailable: missing credentials.",
+            )
+
+        # 2. Extract and validate parameters BEFORE request
+        if isinstance(request, RouteRequest):
+            orig = request.origin
+            dest = request.destination
+            mode = request.mode
+        elif isinstance(request, dict):
+            orig = request.get("origin")
+            dest = request.get("destination")
+            mode = request.get("mode", "walking")
+        elif hasattr(request, "origin") and hasattr(request, "destination"):
+            orig = request.origin
+            dest = request.destination
+            mode = getattr(request, "mode", "walking")
+        else:
+            req_type = type(request).__name__
+            raise ProviderError(
+                message=f"Unsupported request type for routing: {req_type}",
+                code=ErrorCode.INVALID_REQUEST,
+                provider="OpenRouteService",
+                retryable=False,
+                safe_message="Invalid request type for routing.",
+            )
+
+        if not orig or not dest:
+            raise ProviderError(
+                message="Origin and destination coordinates are required.",
+                code=ErrorCode.INVALID_REQUEST,
+                provider="OpenRouteService",
+                retryable=False,
+                safe_message="Origin and destination coordinates are required.",
+            )
+
+        try:
+            validated_orig, validated_dest, validated_mode = validate_route_inputs(
+                orig, dest, mode
+            )
+        except ValueError as err:
+            raise ProviderError(
+                message=str(err),
+                code=ErrorCode.INVALID_REQUEST,
+                provider="OpenRouteService",
+                retryable=False,
+                safe_message=str(err),
+            ) from err
+
+        start_time = time.perf_counter()
+        try:
+            summary = await self.get_route(
+                origin=validated_orig,
+                destination=validated_dest,
+                mode=validated_mode,
+            )
+            latency = round((time.perf_counter() - start_time) * 1000.0, 2)
+            return AdapterResult(
+                data=summary,
+                outcome="ok",
+                source=summary.source,
+                fetched_at=summary.fetched_at,
+                data_origin=summary.data_origin,
+                attempts=1,
+                latency_ms=latency,
+            )
+        except RouteNotFoundError:
+            latency = round((time.perf_counter() - start_time) * 1000.0, 2)
+            return AdapterResult(
+                data=None,
+                outcome="empty",
+                source=self.source,
+                fetched_at=datetime.now(UTC),
+                data_origin=self.source.data_origin,
+                attempts=1,
+                latency_ms=latency,
+            )

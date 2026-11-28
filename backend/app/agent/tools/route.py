@@ -17,7 +17,8 @@ from app.agent.tools.contracts import (
 )
 from app.core.logging import emit_tool_call_finished, is_in_execute_tools
 from app.providers.errors import ProviderError
-from app.providers.openrouteservice import OpenRouteServiceClient, RouteNotFoundError
+from app.providers.openrouteservice import RouteNotFoundError
+from app.providers.registry import get_adapter
 
 
 def _run_coroutine_sync(coro: Any) -> Any:
@@ -81,8 +82,8 @@ async def _async_get_route_context_impl(
         )
 
     # 2. Invoke adapter with bounded retries and exception mapping
-    adapter = client or OpenRouteServiceClient()
     try:
+        adapter = client or get_adapter("route")
         coro_or_res = adapter.get_route(
             origin=(validated_args.origin_lat, validated_args.origin_lon),
             destination=(validated_args.dest_lat, validated_args.dest_lon),

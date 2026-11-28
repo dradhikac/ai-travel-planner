@@ -2,6 +2,8 @@
 
 from app.providers.open_meteo.client import (
     OpenMeteoClient,
+    OpenMeteoGeocodingAdapter,
+    OpenMeteoWeatherAdapter,
     get_daily_forecast,
     search_destination,
 )
@@ -23,6 +25,8 @@ __all__ = [
     "MalformedResponseError",
     "NetworkUnavailableError",
     "OpenMeteoClient",
+    "OpenMeteoGeocodingAdapter",
+    "OpenMeteoWeatherAdapter",
     "ProviderError",
     "RateLimitExceededError",
     "TimeoutError",

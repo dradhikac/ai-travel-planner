@@ -18,7 +18,7 @@ from app.agent.tools.contracts import (
 )
 from app.core.logging import emit_tool_call_finished, is_in_execute_tools
 from app.providers.errors import ProviderError
-from app.providers.open_meteo import OpenMeteoClient
+from app.providers.registry import get_adapter
 
 
 def _run_coroutine_sync(coro: Any) -> Any:
@@ -74,7 +74,7 @@ async def _async_geocode_destination_impl(
         )
 
     # 2. Invoke adapter with bounded retries and exception mapping
-    adapter = client or OpenMeteoClient()
+    adapter = client or get_adapter("geocode")
     try:
         coro_or_res = adapter.search_destination(
             name=validated_args.query,
