@@ -10,6 +10,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Final
 
+from app.providers.geoapify.client import INTEREST_TAG_MAPPING
 from app.schemas.itinerary_v2 import (
     ActivityLocation,
     CostStatus,
@@ -19,6 +20,8 @@ from app.schemas.itinerary_v2 import (
 )
 from app.schemas.provider import (
     GeocodeResult,
+    Place,
+    PlacesResult,
     Provenance,
     SourceInfo,
     WeatherDay,
@@ -292,6 +295,40 @@ GENERIC_TEMPLATES: Final[dict[str, list[ActivityTemplate]]] = {
 }
 
 
+def _normalize_key(text: str) -> str:
+    """Normalize string for deterministic matching and tag deduplication."""
+    return " ".join(text.strip().split()).casefold()
+
+
+def _cluster_places_nearest_neighbor(places: Sequence[Place]) -> list[Place]:
+    """Sort places deterministically using a greedy nearest-neighbor chain.
+
+    Starting from the westernmost place (min longitude, min latitude, min source_id),
+    repeatedly selects the closest unvisited place by squared Euclidean distance.
+    Ties broken by stable source_id.
+    """
+    if not places:
+        return []
+    remaining = list(places)
+    start_place = min(remaining, key=lambda p: (p.longitude, p.latitude, p.source_id))
+    remaining.remove(start_place)
+    ordered = [start_place]
+
+    while remaining:
+        curr = ordered[-1]
+        next_place = min(
+            remaining,
+            key=lambda p: (
+                (p.latitude - curr.latitude) ** 2 + (p.longitude - curr.longitude) ** 2,
+                p.source_id,
+            ),
+        )
+        remaining.remove(next_place)
+        ordered.append(next_place)
+
+    return ordered
+
+
 def _resolve_destination_label(destination: GeocodeResult | str) -> str:
     """Extract human-readable label from destination input."""
     if isinstance(destination, GeocodeResult):
@@ -432,6 +469,7 @@ def generate_itinerary(
     request: TripRequest,
     destination: GeocodeResult | str,
     weather: WeatherSummary | None = None,
+    places: PlacesResult | None = None,
     today: date | None = None,
     weather_as_item: bool = False,
 ) -> Itinerary:
@@ -441,6 +479,7 @@ def generate_itinerary(
         request: Validated TripRequest intake model.
         destination: Normalized GeocodeResult or destination name string.
         weather: Optional WeatherSummary forecast from external provider.
+        places: Optional PlacesResult with discovered points of interest.
         today: Injectable reference date for deterministic testing.
         weather_as_item: If True, prepends a dedicated retrieved weather briefing item.
                          If False (default), integrates weather details into item notes
@@ -479,6 +518,36 @@ def generate_itinerary(
         trip_dates=trip_dates,
         reference_today=reference_today,
     )
+
+    # Prepare places discovery & deterministic clustering
+    has_sourced_places = places is not None and len(places.places) > 0
+    ordered_places: list[Place] = []
+    if has_sourced_places:
+        seen_place_ids: set[str] = set()
+        unique_places: list[Place] = []
+        for p in places.places:
+            if p.source_id not in seen_place_ids:
+                seen_place_ids.add(p.source_id)
+                unique_places.append(p)
+        ordered_places = _cluster_places_nearest_neighbor(unique_places)
+    else:
+        # Fallback when places are empty, failed, or unavailable
+        fallback_msg = (
+            "no sourced attractions were available; generated suggestions used."
+        )
+        if fallback_msg not in warnings:
+            warnings.append(fallback_msg)
+
+    # Distribute places across days according to pace caps
+    usable_places = min(len(ordered_places), total_days * required_item_count)
+    base_per_day = usable_places // total_days if total_days > 0 else 0
+    rem_places = usable_places % total_days if total_days > 0 else 0
+
+    day_place_counts = [
+        min(required_item_count, base_per_day + (1 if d < rem_places else 0))
+        for d in range(total_days)
+    ]
+    place_cursor = 0
 
     itinerary_days: list[ItineraryDay] = []
     template_cursor = 0
@@ -545,9 +614,89 @@ def generate_itinerary(
                 )
             )
 
-        # Determine activity templates for the day
+        # 1. Schedule retrieved places allocated to this day
+        day_place_count = (
+            day_place_counts[day_idx - 1] if day_idx - 1 < len(day_place_counts) else 0
+        )
+        allocated_places = (
+            ordered_places[place_cursor : place_cursor + day_place_count]
+            if has_sourced_places
+            else []
+        )
+        place_cursor += len(allocated_places)
+
+        for p in allocated_places:
+            slot_idx = len(day_activities)
+            time_slot = time_slots[slot_idx % len(time_slots)]
+            act_id = f"day_{day_idx}_act_{slot_idx + 1}"
+
+            # Honest discovery description without unverified hours or pricing
+            if p.address:
+                desc = f"Visit {p.name} ({p.address})."
+            else:
+                desc = f"Visit {p.name} in {destination_label}."
+
+            # Category and interest tag mapping
+            matched_tags = [p.category.value]
+            for req_int in request.interests:
+                norm_int = _normalize_key(req_int)
+                if (
+                    norm_int == p.category.value
+                    or INTEREST_TAG_MAPPING.get(norm_int) == p.category
+                ) and norm_int not in matched_tags:
+                    matched_tags.append(norm_int)
+
+            place_notes = [
+                ADVISORY_NOTE,
+                (
+                    f"Retrieved from {p.source.provider}. "
+                    "Indicative discovery, not a booking or reservation."
+                ),
+            ]
+            if slot_idx == 0:
+                place_notes.append(weather_desc)
+                if is_rainy:
+                    rain_prob = day_weather.precipitation_probability_pct
+                    place_notes.append(
+                        f"High rain probability ({rain_prob}%); "
+                        "indoor activities prioritized."
+                    )
+            elif day_weather is None:
+                place_notes.append(
+                    "Weather forecast is unknown for this date. "
+                    "Check closer to departure date."
+                )
+
+            day_activities.append(
+                ItineraryActivity(
+                    id=act_id,
+                    title=p.name,
+                    description=desc,
+                    time_of_day=time_slot.value,
+                    interest_tags=matched_tags,
+                    location=ActivityLocation(
+                        name=p.name,
+                        latitude=p.latitude,
+                        longitude=p.longitude,
+                        source_ref=p.source.url,
+                    ),
+                    duration_estimate=DurationEstimate(
+                        min_minutes=60,
+                        max_minutes=120,
+                        basis=DurationBasis.HEURISTIC,
+                    ),
+                    source_refs=[p.source.url],
+                    provenance=Provenance.RETRIEVED,
+                    cost_status=CostStatus.UNKNOWN,
+                    cost_note=None,
+                    uncertainty_notes=place_notes,
+                )
+            )
+
+        # 2. Fill remaining daily slots with generic activity templates
+        slots_needed = max(0, required_item_count - len(allocated_places))
         day_templates: list[ActivityTemplate] = []
-        for _ in range(required_item_count):
+        for _ in range(slots_needed):
             tmpl = candidate_templates[template_cursor % len(candidate_templates)]
             day_templates.append(tmpl)
             template_cursor += 1
@@ -558,16 +707,19 @@ def generate_itinerary(
         else:
             day_templates.sort(key=lambda t: 1 if t.is_indoor else 0)
 
-        # Create scheduled activity items
-        for slot_idx, tmpl in enumerate(day_templates):
+        for tmpl in day_templates:
+            slot_idx = len(day_activities)
             time_slot = time_slots[slot_idx % len(time_slots)]
             title = tmpl.title_template.format(destination=destination_label)
             description = tmpl.description_template.format(
                 destination=destination_label
             )
 
-            # Build contextual notes without banned booking terms
             item_notes: list[str] = [ADVISORY_NOTE]
+            if not has_sourced_places:
+                item_notes.append(
+                    "no sourced attractions were available; generated suggestions used."
+                )
             if slot_idx == 0:
                 item_notes.append(weather_desc)
                 if is_rainy:
@@ -582,7 +734,7 @@ def generate_itinerary(
                     "Check closer to departure date."
                 )
 
-            act_id = f"day_{day_idx}_act_{len(day_activities) + 1}"
+            act_id = f"day_{day_idx}_act_{slot_idx + 1}"
             source_refs = (
                 [weather_source_url]
                 if (slot_idx == 0 and weather_source_url and day_weather is not None)
@@ -632,12 +784,44 @@ def generate_itinerary(
             )
         )
 
+    # Check interest coverage across scheduled activities
+    scheduled_tags = {
+        _normalize_key(tag)
+        for day in itinerary_days
+        for act in day.activities
+        for tag in act.interest_tags
+    }
+    for interest in request.interests:
+        norm_int = _normalize_key(interest)
+        if norm_int not in scheduled_tags:
+            unmet_note = (
+                f"No sourced attractions or curated templates matched requested "
+                f"interest: {interest}."
+            )
+            if unmet_note not in warnings:
+                warnings.append(unmet_note)
+            if itinerary_days and unmet_note not in itinerary_days[0].uncertainty_notes:
+                itinerary_days[0].uncertainty_notes.append(unmet_note)
+
     start_iso = request.start_date.isoformat()
-    summary_text = (
-        f"{total_days}-day itinerary for {destination_label} starting {start_iso} "
-        f"({request.pace.value} pace, party of {request.party_size}). "
-        f"{budget_allocation_text} All activities are generated suggestions."
+    retrieved_count = sum(
+        1
+        for day in itinerary_days
+        for act in day.activities
+        if act.provenance == Provenance.RETRIEVED
     )
+    if retrieved_count > 0:
+        summary_text = (
+            f"{total_days}-day itinerary for {destination_label} starting {start_iso} "
+            f"({request.pace.value} pace, party of {request.party_size}). "
+            f"{budget_allocation_text} Sourced attractions and suggestions included."
+        )
+    else:
+        summary_text = (
+            f"{total_days}-day itinerary for {destination_label} starting {start_iso} "
+            f"({request.pace.value} pace, party of {request.party_size}). "
+            f"{budget_allocation_text} All activities are generated suggestions."
+        )
     if len(summary_text) > 500:
         summary_text = summary_text[:497] + "..."
 
@@ -647,6 +831,9 @@ def generate_itinerary(
     if isinstance(destination, GeocodeResult) and destination.source is not None:
         if destination.source not in sources:
             sources.append(destination.source)
+    if places is not None and places.source is not None:
+        if places.source not in sources:
+            sources.append(places.source)
 
     return Itinerary(
         schema_version=2,

@@ -324,17 +324,20 @@ def test_expected_tool_sets_and_call_counts_per_intent() -> None:
         "get_weather",
     ]
 
-    # 3. DESTINATION_DISCOVERY: exactly 1 tool (geocode only)
+    # 3. DESTINATION_DISCOVERY: exactly 2 tools (geocode + search_places)
     disc_state = create_fresh_trip_state(
         user_message="Explore Munich",
         intent=Intent.DESTINATION_DISCOVERY,
         initial_known_fields={"destination": "Munich"},
     )
     disc_planned = plan_tool_calls(disc_state)["planned_tool_calls"]
-    assert len(disc_planned) == 1
-    assert disc_planned[0].tool_name == "geocode_destination"
+    assert len(disc_planned) == 2
+    assert [c.tool_name for c in disc_planned] == [
+        "geocode_destination",
+        "search_places",
+    ]
 
-    # 4. ITINERARY_PLANNING with route pair: up to 5 tools
+    # 4. ITINERARY_PLANNING with route pair: up to 6 tools
     itin_state = create_fresh_trip_state(
         user_message="Plan trip to Munich with route",
         intent=Intent.ITINERARY_PLANNING,
@@ -349,10 +352,11 @@ def test_expected_tool_sets_and_call_counts_per_intent() -> None:
         },
     )
     itin_planned = plan_tool_calls(itin_state)["planned_tool_calls"]
-    assert len(itin_planned) == 5
+    assert len(itin_planned) == 6
     assert [c.tool_name for c in itin_planned] == [
         "geocode_destination",
         "get_weather",
+        "search_places",
         "geocode_destination",
         "geocode_destination",
         "get_route_context",
@@ -733,11 +737,20 @@ def test_max_tool_calls_enforced(
 # ==============================================================================
 
 
-def test_destination_discovery_unchanged(
+def test_destination_discovery_workflow(
     mock_geocode_destination: ToolResult,
 ) -> None:
-    """Destination discovery remains strictly unchanged: 1 tool call, COMPLETED."""
-    tools = {"geocode_destination": lambda args: mock_geocode_destination}
+    """Destination discovery executes geocode and search_places: 2 calls, COMPLETED."""
+    mock_places = ToolResult(
+        tool_name="search_places",
+        status=ToolStatus.OK,
+        data={"places": [], "count": 0},
+        data_origin="mock",
+    )
+    tools = {
+        "geocode_destination": lambda args: mock_geocode_destination,
+        "search_places": lambda args: mock_places,
+    }
     state = create_fresh_trip_state(
         user_message="Explore Munich",
         intent=Intent.DESTINATION_DISCOVERY,
@@ -745,8 +758,9 @@ def test_destination_discovery_unchanged(
     )
     final_state = run_workflow(state, tools=tools)
     assert final_state.status == RunStatus.COMPLETED
-    assert len(final_state.tool_results) == 1
+    assert len(final_state.tool_results) == 2
     assert final_state.tool_results[0].tool_name == "geocode_destination"
+    assert final_state.tool_results[1].tool_name == "search_places"
     assert final_state.itinerary_draft is None
 
 
