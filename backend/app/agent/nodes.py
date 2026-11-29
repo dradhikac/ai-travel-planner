@@ -36,7 +36,7 @@ from app.core.logging import (
     set_in_execute_tools,
 )
 from app.schemas.itinerary_v2 import parse_itinerary_payload
-from app.schemas.provider import GeocodeResult, WeatherSummary
+from app.schemas.provider import GeocodeResult, PlacesResult, WeatherSummary
 from app.schemas.trip import ToolActivity, TripRequest, TripResponse
 from app.services.itinerary import generate_itinerary
 
@@ -78,6 +78,11 @@ def build_tool_activity(
         elif res.tool_name == "get_route_context":
             label = "Route Context"
             explanation = "Calculated travel distance and estimated transit time."
+        elif res.tool_name == "search_places":
+            label = "Places Search"
+            explanation = (
+                f"Discovered points of interest and attractions for {destination}."
+            )
         else:
             label = res.tool_name.replace("_", " ").title()
             explanation = f"Executed {label} for travel planning."
@@ -97,6 +102,8 @@ def build_tool_activity(
             source_name = "Open-Meteo"
         elif "route" in res.tool_name:
             source_name = "OpenRouteService"
+        elif "places" in res.tool_name:
+            source_name = "Geoapify"
 
         status_val = res.status.value
         data_origin = (
@@ -133,6 +140,13 @@ def build_tool_activity(
                         "could not be resolved."
                     )
                     source_name = "OpenRouteService"
+                elif call.tool_name == "search_places":
+                    label = "Places Search"
+                    explanation = (
+                        "Places search skipped: geocoding did not resolve "
+                        "a usable location."
+                    )
+                    source_name = "Geoapify"
                 elif call.tool_name == "geocode_destination":
                     label = "Destination Geocoding"
                     explanation = "Geocoding was scheduled but skipped."
@@ -493,6 +507,19 @@ def is_route_tool_available(
     return True
 
 
+def is_places_tool_available(
+    settings: Settings | None = None,
+    tools: dict[str, Any] | None = None,
+) -> bool:
+    """Check whether places capability is available and configured."""
+    s = settings or get_settings()
+    if tools is not None and "search_places" not in tools:
+        return False
+    if s.PLACES_PROVIDER_MODE == "live" and not s.GEOAPIFY_API_KEY:
+        return False
+    return True
+
+
 def plan_tool_calls(
     state: TripState,
     settings: Settings | None = None,
@@ -505,13 +532,24 @@ def plan_tool_calls(
     fields = state.known_fields
     destination = fields.get("destination", "")
 
-    # 1. Destination discovery intent: geocode only
+    # 1. Destination discovery intent: geocode then search_places
     if state.intent == Intent.DESTINATION_DISCOVERY:
         if destination:
             planned.append(
                 ToolCall(
                     tool_name="geocode_destination",
                     arguments={"query": destination},
+                )
+            )
+            planned.append(
+                ToolCall(
+                    tool_name="search_places",
+                    arguments={
+                        "latitude": 0.0,
+                        "longitude": 0.0,
+                        "radius_m": 5000,
+                        "categories": fields.get("interests") or None,
+                    },
                 )
             )
 
@@ -622,6 +660,19 @@ def plan_tool_calls(
                         },
                     )
                 )
+
+            # Places discovery scheduled; coordinates resolved during execution
+            planned.append(
+                ToolCall(
+                    tool_name="search_places",
+                    arguments={
+                        "latitude": 0.0,
+                        "longitude": 0.0,
+                        "radius_m": 5000,
+                        "categories": fields.get("interests") or None,
+                    },
+                )
+            )
 
             # Route only if place pair is supplied
             route_from = fields.get("route_from")
@@ -758,6 +809,70 @@ def execute_tools(
             except (KeyError, TypeError, ValueError):
                 err_res = ToolResult(
                     tool_name="get_weather",
+                    status=ToolStatus.ERROR,
+                    error_code=ToolErrorCode.MALFORMED_RESPONSE,
+                    safe_message="Geocoding response missing coordinates.",
+                    data_origin="none",
+                )
+                results.append(err_res)
+                emit_tool_call_finished(err_res, node="execute_tools")
+                executed_count += 1
+                continue
+
+        # Dependency check: places tool requires availability and geocoding
+        if call.tool_name == "search_places":
+            if not is_places_tool_available(tools=active_tools):
+                skipped_res = ToolResult(
+                    tool_name="search_places",
+                    status=ToolStatus.SKIPPED,
+                    safe_message=(
+                        "Places search capability is unavailable "
+                        "(missing API key or disabled)."
+                    ),
+                    data_origin="none",
+                )
+                results.append(skipped_res)
+                emit_tool_call_finished(skipped_res, node="execute_tools")
+                unavailable_msg = "Places search capability is currently unavailable."
+                if unavailable_msg not in warnings:
+                    warnings.append(unavailable_msg)
+                executed_count += 1
+                continue
+
+            if (
+                dest_geo_res is None
+                or dest_geo_res.status != ToolStatus.OK
+                or not dest_geo_res.data
+            ):
+                skipped_res = ToolResult(
+                    tool_name="search_places",
+                    status=ToolStatus.SKIPPED,
+                    error_code=None,
+                    safe_message=(
+                        "Places search skipped: geocoding did not resolve "
+                        "a usable location."
+                    ),
+                    data_origin="none",
+                )
+                results.append(skipped_res)
+                emit_tool_call_finished(skipped_res, node="execute_tools")
+                warnings.append(
+                    "Places search skipped: geocoding did not resolve "
+                    "a usable location."
+                )
+                executed_count += 1
+                continue
+
+            candidates = dest_geo_res.data
+            first_candidate = (
+                candidates[0] if isinstance(candidates, list) else candidates
+            )
+            try:
+                call.arguments["latitude"] = float(first_candidate["latitude"])
+                call.arguments["longitude"] = float(first_candidate["longitude"])
+            except (KeyError, TypeError, ValueError):
+                err_res = ToolResult(
+                    tool_name="search_places",
                     status=ToolStatus.ERROR,
                     error_code=ToolErrorCode.MALFORMED_RESPONSE,
                     safe_message="Geocoding response missing coordinates.",
@@ -1008,10 +1123,27 @@ def draft_itinerary(state: TripState) -> dict[str, Any]:
         except Exception:
             weather_arg = None
 
+    # Extract places result ONLY when ToolResult status is 'ok'
+    places_res = next(
+        (
+            r
+            for r in state.tool_results
+            if r.tool_name == "search_places" and r.status == ToolStatus.OK
+        ),
+        None,
+    )
+    places_arg: PlacesResult | None = None
+    if places_res and places_res.data:
+        try:
+            places_arg = PlacesResult.model_validate(places_res.data)
+        except Exception:
+            places_arg = None
+
     draft = state.itinerary_draft or generate_itinerary(
         request=trip_req,
         destination=dest_arg,
         weather=weather_arg,
+        places=places_arg,
     )
 
     return {
@@ -1447,6 +1579,37 @@ def respond(
             if msg not in warnings:
                 warnings.append(msg)
 
+    # Check places outcome (when geocoding was ok)
+    places_res = next(
+        (r for r in state.tool_results if r.tool_name == "search_places"),
+        None,
+    )
+    places_failed = False
+    if places_res is not None:
+        if places_res.status in (
+            ToolStatus.ERROR,
+            ToolStatus.TIMEOUT,
+            ToolStatus.RATE_LIMITED,
+        ):
+            places_failed = True
+            if places_res.status == ToolStatus.TIMEOUT:
+                msg = (
+                    "Attractions and places search timed out; "
+                    "itinerary generated using suggestions."
+                )
+            elif places_res.status == ToolStatus.RATE_LIMITED:
+                msg = (
+                    "Attractions and places service rate limit reached; "
+                    "itinerary generated using suggestions."
+                )
+            else:
+                msg = (
+                    "Attractions and places search encountered an error; "
+                    "itinerary generated using suggestions."
+                )
+            if msg not in warnings:
+                warnings.append(msg)
+
     # 5. Successful or Partial itinerary planning
     if state.itinerary_draft is not None and state.trip_request is not None:
         sources = [
@@ -1480,6 +1643,7 @@ def respond(
         elif (
             route_failed
             or weather_failed
+            or places_failed
             or state.is_partial
             or state.status == RunStatus.PARTIAL
         ):
@@ -1514,8 +1678,15 @@ def respond(
             "tool_activity": activity_entries,
         }
 
-    # 6. Successful destination discovery
+    # 6. Destination discovery outcome
     if state.intent == Intent.DESTINATION_DISCOVERY:
+        if places_failed:
+            return {
+                "step_count": state.step_count + 1,
+                "status": RunStatus.PARTIAL,
+                "warnings": warnings,
+                "tool_activity": activity_entries,
+            }
         return {
             "step_count": state.step_count + 1,
             "status": RunStatus.COMPLETED,

@@ -6,14 +6,15 @@ from typing import Final, Literal
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-# Phase 4 Agent Workflow Bounds Constants
-# Default raised from 4 to 5 to accommodate multi-tool route planning.
+# Phase 5 Agent Workflow Bounds Constants
+# Default raised from 5 to 6 to accommodate multi-tool places and route planning.
 # Worst-case sequential tool invocations per intent:
-# - DESTINATION_DISCOVERY: 1 (destination geocoding)
+# - DESTINATION_DISCOVERY: 2 (destination geocoding + places search)
 # - WEATHER_PLANNING: 2 (destination geocoding + weather forecast)
 # - ROUTE_PLANNING: 4 (destination geocode + 2 endpoint geocodes + route context)
-# - ITINERARY_PLANNING: 2 default (geocode + weather), up to 5 with route pair
-MAX_TOOL_CALLS: Final[int] = 5
+# - ITINERARY_PLANNING: 3 default (geocode + weather + places search),
+#   up to 6 with route pair
+MAX_TOOL_CALLS: Final[int] = 6
 MAX_REPAIR_ATTEMPTS: Final[int] = 2
 AGENT_RECURSION_LIMIT: Final[int] = 25
 

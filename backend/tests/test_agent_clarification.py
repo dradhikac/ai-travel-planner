@@ -741,9 +741,18 @@ def test_tool_activity_entries_present_and_sanitized(
     mock_weather_ok: ToolResult,
 ) -> None:
     """tool_activity entries contain no query strings, stack traces, or secrets."""
+    mock_places_ok = ToolResult(
+        tool_name="search_places",
+        status=ToolStatus.OK,
+        data={"places": [], "count": 0},
+        source=mock_geocode_ok.source,
+        fetched_at=mock_geocode_ok.fetched_at,
+        data_origin="mock",
+    )
     tools = {
         "geocode_destination": RecordingTool(mock_geocode_ok),
         "get_weather": RecordingTool(mock_weather_ok),
+        "search_places": RecordingTool(mock_places_ok),
     }
 
     state = create_fresh_trip_state(
@@ -760,13 +769,17 @@ def test_tool_activity_entries_present_and_sanitized(
     )
     final_state = run_workflow(state, tools=tools)
 
-    assert len(final_state.tool_activity) == 2
+    assert len(final_state.tool_activity) == 3
     assert final_state.final_response is not None
-    assert len(final_state.final_response.tool_activity) == 2
+    assert len(final_state.final_response.tool_activity) == 3
 
     for entry in final_state.tool_activity:
         # Check required audit fields
-        assert entry.tool_label in ("Destination Geocoding", "Weather Forecast")
+        assert entry.tool_label in (
+            "Destination Geocoding",
+            "Weather Forecast",
+            "Places Search",
+        )
         assert entry.status == "ok"
         assert entry.data_origin == "mock"
         assert entry.fetched_at is not None
