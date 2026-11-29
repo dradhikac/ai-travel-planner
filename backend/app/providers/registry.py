@@ -7,6 +7,7 @@ import httpx
 from app.core.config import Settings, get_settings
 from app.providers.base import ProviderAdapter
 from app.providers.errors import ErrorCode, ProviderError
+from app.providers.geoapify.client import GeoapifyPlacesAdapter
 from app.providers.open_meteo.client import (
     OpenMeteoGeocodingAdapter,
     OpenMeteoWeatherAdapter,
@@ -31,6 +32,12 @@ def is_adapter_available(
         if mode == "mock" or cfg.PROVIDER_MODE == "mock":
             return True
         key = cfg.OPENROUTESERVICE_API_KEY
+        return bool(key and key.strip())
+    if cap in ("places", "place", "attractions"):
+        mode = cfg.PLACES_PROVIDER_MODE
+        if mode == "mock" or cfg.PROVIDER_MODE == "mock":
+            return True
+        key = cfg.GEOAPIFY_API_KEY
         return bool(key and key.strip())
 
     return False
@@ -82,7 +89,22 @@ def get_adapter(
             )
         return adapter
 
+    if cap in ("places", "place", "attractions"):
+        adapter = GeoapifyPlacesAdapter(settings=cfg, transport=transport, **kwargs)
+        if not adapter.is_available():
+            raise ProviderError(
+                message=(
+                    "Places provider 'Geoapify' is unavailable: "
+                    "missing required GEOAPIFY_API_KEY."
+                ),
+                code=ErrorCode.AUTHENTICATION_FAILED,
+                provider="Geoapify",
+                retryable=False,
+                safe_message="Places service is unavailable: missing credentials.",
+            )
+        return adapter
+
     raise ValueError(
         f"Unknown provider capability: '{capability}'. "
-        "Supported capabilities: 'geocode', 'weather', 'route'."
+        "Supported capabilities: 'geocode', 'weather', 'route', 'places'."
     )

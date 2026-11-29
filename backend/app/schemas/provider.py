@@ -140,3 +140,88 @@ class RouteSummary(BaseModel):
         if v.tzinfo is None:
             return v.replace(tzinfo=UTC)
         return v.astimezone(UTC)
+
+
+class PlaceCategory(StrEnum):
+    """Normalized internal category taxonomy for points of interest (POIs)."""
+
+    ATTRACTION = "attraction"
+    CULTURE = "culture"
+    NATURE = "nature"
+    FOOD = "food"
+    HISTORIC = "historic"
+    ENTERTAINMENT = "entertainment"
+
+
+class Place(BaseModel):
+    """Normalized point of interest / attraction.
+
+    Terms compliance notice: strictly retains discovery fields (name, category,
+    coordinates, address, source_id, attribution). Never stores or claims
+    booking, reservation, pricing, or ticketing transactions.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(..., min_length=1, description="Place or attraction name")
+    category: PlaceCategory = Field(
+        ..., description="Normalized category from internal taxonomy"
+    )
+    latitude: float = Field(
+        ..., ge=-90.0, le=90.0, description="Latitude geographical coordinate"
+    )
+    longitude: float = Field(
+        ..., ge=-180.0, le=180.0, description="Longitude geographical coordinate"
+    )
+    address: str | None = Field(
+        default=None, description="Human-readable address or locality"
+    )
+    source_id: str = Field(
+        ..., min_length=1, description="Stable unique identifier from provider"
+    )
+    source: SourceInfo = Field(..., description="Provider attribution metadata")
+    attribution: str = Field(
+        ..., description="Required human-readable attribution notice"
+    )
+    fetched_at: datetime = Field(..., description="UTC timestamp of API request")
+    data_origin: Literal["live", "mock"] = Field(
+        ..., description="Indicates live API vs deterministic fixture data"
+    )
+
+    @field_validator("fetched_at", mode="after")
+    @classmethod
+    def ensure_utc_timezone(cls, v: datetime) -> datetime:
+        """Ensure fetched_at timestamp is timezone-aware UTC."""
+        if v.tzinfo is None:
+            return v.replace(tzinfo=UTC)
+        return v.astimezone(UTC)
+
+
+class PlacesResult(BaseModel):
+    """Collection of normalized places with query metadata."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    places: list[Place] = Field(
+        default_factory=list, description="List of discovered places"
+    )
+    count: int = Field(default=0, ge=0, description="Number of places returned")
+    center_latitude: float = Field(..., ge=-90.0, le=90.0)
+    center_longitude: float = Field(..., ge=-180.0, le=180.0)
+    radius_m: int = Field(..., ge=100, le=25000)
+    source: SourceInfo
+    attribution: str
+    fetched_at: datetime
+    data_origin: Literal["live", "mock"]
+    uncertainty_note: str | None = Field(
+        default=None,
+        description="Notice if unrecognized category tags were supplied without filter",
+    )
+
+    @field_validator("fetched_at", mode="after")
+    @classmethod
+    def ensure_utc_timezone(cls, v: datetime) -> datetime:
+        """Ensure fetched_at timestamp is timezone-aware UTC."""
+        if v.tzinfo is None:
+            return v.replace(tzinfo=UTC)
+        return v.astimezone(UTC)

@@ -22,6 +22,9 @@ from app.schemas.itinerary_v2 import (
 )
 from app.schemas.provider import (
     GeocodeResult,
+    Place,
+    PlaceCategory,
+    PlacesResult,
     Provenance,
     RouteSummary,
     SourceInfo,
@@ -61,6 +64,9 @@ __all__ = [
     "ItineraryV2",
     "Location",
     "PacePreference",
+    "Place",
+    "PlaceCategory",
+    "PlacesResult",
     "Provenance",
     "RouteSummary",
     "SourceInfo",

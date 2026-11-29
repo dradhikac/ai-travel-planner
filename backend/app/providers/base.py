@@ -93,6 +93,26 @@ class RouteRequest(BaseModel):
     mode: str = Field(default="walking")
 
 
+class PlacesRequest(BaseModel):
+    """Typed request parameters for places search capabilities."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    latitude: float = Field(
+        ..., ge=-90.0, le=90.0, description="Center latitude coordinate"
+    )
+    longitude: float = Field(
+        ..., ge=-180.0, le=180.0, description="Center longitude coordinate"
+    )
+    radius_m: int = Field(
+        default=5000, ge=100, le=25000, description="Search radius in meters"
+    )
+    categories: list[str] | None = Field(
+        default=None, description="Optional category filters"
+    )
+    limit: int = Field(default=10, ge=1, le=20, description="Max results cap")
+
+
 class ProviderAdapter(ABC, Generic[RequestT, DataT]):
     """Abstract base class for external provider client adapters."""
 
