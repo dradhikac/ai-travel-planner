@@ -102,6 +102,33 @@ class Settings(BaseSettings):
         description="Routing provider operating mode: live API or deterministic mock.",
     )
 
+    # Phase 5 Geoapify Places Provider Settings
+    GEOAPIFY_API_KEY: str | None = Field(
+        default=None,
+        repr=False,
+        description="Geoapify API key for Places POI search.",
+    )
+    GEOAPIFY_BASE_URL: str = Field(
+        default="https://api.geoapify.com/v2/places",
+        description="Geoapify Places API v2 endpoint base URL.",
+    )
+    GEOAPIFY_TIMEOUT_SECONDS: float = Field(
+        default=5.0,
+        ge=0.5,
+        le=30.0,
+        description="Request timeout in seconds for Geoapify Places requests.",
+    )
+    GEOAPIFY_MAX_RETRIES: int = Field(
+        default=1,
+        ge=0,
+        le=5,
+        description="Max retries for transient Geoapify failures.",
+    )
+    PLACES_PROVIDER_MODE: Literal["live", "mock"] = Field(
+        default="mock",
+        description="Places provider operating mode: live API or deterministic mock.",
+    )
+
     # Phase 4 Optional LLM Repair Gateway Settings (off by default)
     LLM_PROVIDER: Literal["none", "openai", "anthropic", "custom"] = Field(
         default="none",
@@ -135,6 +162,7 @@ class Settings(BaseSettings):
     @field_validator(
         "DATABASE_URL",
         "OPENROUTESERVICE_API_KEY",
+        "GEOAPIFY_API_KEY",
         "LLM_API_KEY",
         mode="before",
     )

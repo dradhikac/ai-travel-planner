@@ -568,11 +568,12 @@ def test_weather_adapter_exceptions_map_safely(
 
 
 def test_tool_registry_contains_exactly_registered_tools() -> None:
-    """TOOL_REGISTRY contains exactly geocode, weather, and route tools."""
+    """TOOL_REGISTRY contains geocode, weather, route, and places tools."""
     assert set(TOOL_REGISTRY.keys()) == {
         "geocode_destination",
         "get_weather",
         "get_route_context",
+        "search_places",
     }
 
     for name, tool in TOOL_REGISTRY.items():
@@ -582,8 +583,9 @@ def test_tool_registry_contains_exactly_registered_tools() -> None:
         assert tool.description is not None
         assert len(tool.description) > 10
 
-    # Explicitly confirm absence of future/unimplemented tools
-    assert "search_places" not in TOOL_REGISTRY
+    # Explicitly confirm absence of future/unimplemented booking tools
+    assert "search_places" in TOOL_REGISTRY
+    assert "book_flight" not in TOOL_REGISTRY
 
 
 def test_tool_registry_descriptions_contain_expected_boundaries() -> None:
@@ -599,6 +601,10 @@ def test_tool_registry_descriptions_contain_expected_boundaries() -> None:
     route_tool = TOOL_REGISTRY["get_route_context"]
     assert "distance" in route_tool.description.lower()
     assert "not perform flight or transit" in route_tool.description.lower()
+
+    places_tool = TOOL_REGISTRY["search_places"]
+    assert "nearby attractions by category" in places_tool.description.lower()
+    assert "does not return opening hours" in places_tool.description.lower()
 
 
 def test_get_tool_success_and_aliases() -> None:
@@ -622,13 +628,14 @@ def test_get_tool_success_and_aliases() -> None:
 def test_get_tool_unknown_raises_clear_key_error() -> None:
     """Requesting an unregistered tool raises KeyError with available tools."""
     with pytest.raises(KeyError) as exc_info:
-        get_tool("search_places")
+        get_tool("book_flight")
 
     msg = str(exc_info.value)
-    assert "Unknown tool 'search_places'" in msg
+    assert "Unknown tool 'book_flight'" in msg
     assert "geocode_destination" in msg
     assert "get_weather" in msg
     assert "get_route_context" in msg
+    assert "search_places" in msg
 
 
 def test_langchain_interface_parity_with_direct_call(

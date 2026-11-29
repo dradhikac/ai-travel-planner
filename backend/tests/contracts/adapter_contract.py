@@ -13,17 +13,19 @@ from app.core.config import Settings
 from app.providers.base import (
     AdapterResult,
     GeocodeRequest,
+    PlacesRequest,
     ProviderAdapter,
     RouteRequest,
     WeatherRequest,
 )
 from app.providers.errors import ErrorCode, ProviderError
+from app.providers.geoapify.client import GeoapifyPlacesAdapter
 from app.providers.open_meteo.client import (
     OpenMeteoGeocodingAdapter,
     OpenMeteoWeatherAdapter,
 )
 from app.providers.openrouteservice.client import OpenRouteServiceRoutingAdapter
-from app.schemas.provider import RouteSummary, SourceInfo, WeatherSummary
+from app.schemas.provider import PlacesResult, RouteSummary, SourceInfo, WeatherSummary
 
 
 class TrackingTransport(httpx.AsyncBaseTransport):
@@ -268,10 +270,78 @@ ROUTING_FACTORY = AdapterTestFactory(
     create_adapter=create_routing_adapter,
 )
 
+# --- 4. Geoapify Places Factory ---
+
+PLACES_SAMPLE_SUCCESS: dict[str, Any] = {
+    "type": "FeatureCollection",
+    "features": [
+        {
+            "type": "Feature",
+            "properties": {
+                "name": "Musée du Louvre",
+                "categories": [
+                    "tourism",
+                    "tourism.attraction",
+                    "entertainment.culture",
+                ],
+                "lat": 48.8606,
+                "lon": 2.3376,
+                "formatted": "Musée du Louvre, Rue de Rivoli, 75001 Paris, France",
+                "place_id": "geoapify_place_louvre_001",
+            },
+            "geometry": {
+                "type": "Point",
+                "coordinates": [2.3376, 48.8606],
+            },
+        }
+    ],
+}
+
+PLACES_SAMPLE_EMPTY: dict[str, Any] = {
+    "type": "FeatureCollection",
+    "features": [],
+}
+
+
+def create_places_adapter(
+    transport: httpx.AsyncBaseTransport | None = None,
+    settings: Settings | None = None,
+) -> GeoapifyPlacesAdapter:
+    cfg = settings or Settings(
+        PROVIDER_MODE="live",
+        PLACES_PROVIDER_MODE="live",
+        GEOAPIFY_API_KEY="test-contract-api-key",
+        GEOAPIFY_MAX_RETRIES=0,
+    )
+    return GeoapifyPlacesAdapter(
+        transport=transport,
+        settings=cfg,
+    )
+
+
+PLACES_FACTORY = AdapterTestFactory(
+    name="geoapify_places",
+    capability="places",
+    requires_api_key=True,
+    valid_request=PlacesRequest(
+        latitude=48.8566,
+        longitude=2.3522,
+        radius_m=5000,
+        categories=["attraction"],
+        limit=10,
+    ),
+    invalid_request={"latitude": 999.0, "longitude": 2.3522},
+    sample_success_body=PLACES_SAMPLE_SUCCESS,
+    sample_empty_body=PLACES_SAMPLE_EMPTY,
+    expected_data_type=PlacesResult,
+    create_adapter=create_places_adapter,
+)
+
 ALL_ADAPTER_FACTORIES: list[AdapterTestFactory] = [
     GEOCODE_FACTORY,
     WEATHER_FACTORY,
     ROUTING_FACTORY,
+    PLACES_FACTORY,
 ]
 
 
@@ -465,6 +535,8 @@ def assert_contract_is_available(
             PROVIDER_MODE="live",
             ROUTING_PROVIDER_MODE="live",
             OPENROUTESERVICE_API_KEY=None,
+            PLACES_PROVIDER_MODE="live",
+            GEOAPIFY_API_KEY=None,
         )
         adapter_no_key = factory.create_adapter(None, settings_no_key)
         assert adapter_no_key.is_available() is False
@@ -473,6 +545,8 @@ def assert_contract_is_available(
             PROVIDER_MODE="live",
             ROUTING_PROVIDER_MODE="live",
             OPENROUTESERVICE_API_KEY="valid-key-value",
+            PLACES_PROVIDER_MODE="live",
+            GEOAPIFY_API_KEY="valid-key-value",
         )
         adapter_with_key = factory.create_adapter(None, settings_with_key)
         assert adapter_with_key.is_available() is True

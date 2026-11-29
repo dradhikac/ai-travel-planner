@@ -231,6 +231,44 @@ class RouteArgs(BaseModel):
         return self
 
 
+class PlacesArgs(BaseModel):
+    """Validated arguments contract for nearby places and attractions discovery."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    latitude: float = Field(
+        ...,
+        ge=-90.0,
+        le=90.0,
+        description="Center latitude geographical coordinate (-90 to 90)",
+    )
+    longitude: float = Field(
+        ...,
+        ge=-180.0,
+        le=180.0,
+        description="Center longitude geographical coordinate (-180 to 180)",
+    )
+    radius_m: int = Field(
+        default=5000,
+        ge=100,
+        le=25000,
+        description="Search radius in meters between 100 and 25000 (default: 5000)",
+    )
+    categories: list[str] | None = Field(
+        default=None,
+        description=(
+            "Optional categories or interest tags (e.g. 'attraction', 'culture', "
+            "'nature', 'food', 'historic', 'entertainment')"
+        ),
+    )
+    limit: int = Field(
+        default=10,
+        ge=1,
+        le=20,
+        description="Maximum number of places to retrieve (1 to 20, default: 10)",
+    )
+
+
 class ToolCall(BaseModel):
     """Typed tool call planned or executed by the agent workflow."""
 

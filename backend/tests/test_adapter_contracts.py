@@ -97,6 +97,7 @@ def test_registry_get_adapter_valid_capabilities() -> None:
     mock_settings = Settings(
         PROVIDER_MODE="mock",
         ROUTING_PROVIDER_MODE="mock",
+        PLACES_PROVIDER_MODE="mock",
     )
 
     geocode_adapter = get_adapter("geocode", settings=mock_settings)
@@ -110,6 +111,10 @@ def test_registry_get_adapter_valid_capabilities() -> None:
     routing_adapter = get_adapter("route", settings=mock_settings)
     assert routing_adapter.capability == "route"
     assert routing_adapter.is_available() is True
+
+    places_adapter = get_adapter("places", settings=mock_settings)
+    assert places_adapter.capability == "places"
+    assert places_adapter.is_available() is True
 
 
 def test_registry_unavailable_routing_reported_not_constructed() -> None:
@@ -127,6 +132,23 @@ def test_registry_unavailable_routing_reported_not_constructed() -> None:
 
     assert exc_info.value.code == ErrorCode.AUTHENTICATION_FAILED
     assert "missing required OPENROUTESERVICE_API_KEY" in exc_info.value.message
+
+
+def test_registry_unavailable_places_reported_not_constructed() -> None:
+    """get_adapter reports unavailable places adapter without keys."""
+    live_settings_no_key = Settings(
+        PROVIDER_MODE="live",
+        PLACES_PROVIDER_MODE="live",
+        GEOAPIFY_API_KEY=None,
+    )
+
+    assert is_adapter_available("places", settings=live_settings_no_key) is False
+
+    with pytest.raises(ProviderError) as exc_info:
+        get_adapter("places", settings=live_settings_no_key)
+
+    assert exc_info.value.code == ErrorCode.AUTHENTICATION_FAILED
+    assert "missing required GEOAPIFY_API_KEY" in exc_info.value.message
 
 
 def test_registry_unknown_capability_raises_value_error() -> None:

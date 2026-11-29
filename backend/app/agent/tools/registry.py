@@ -1,18 +1,19 @@
 """LangChain structured tool registration and registry for agent tools.
 
-NOTE ON DELIBERATELY UNREGISTERED TOOLS:
-'search_places' is deliberately NOT registered in Phase 4.
-In accordance with project truthfulness rules, tools are registered only when backed
-by an implemented, verified provider adapter. 'geocode_destination' and 'get_weather'
-are backed by Open-Meteo; 'get_route_context' is backed by OpenRouteService.
+Registered tools:
+- geocode_destination: backed by Open-Meteo Geocoding
+- get_weather: backed by Open-Meteo Weather Forecast
+- get_route_context: backed by OpenRouteService Directions
+- search_places: backed by Geoapify Places
 """
 
 from typing import Any
 
 from langchain_core.tools import StructuredTool
 
-from app.agent.tools.contracts import GeocodeArgs, RouteArgs, WeatherArgs
+from app.agent.tools.contracts import GeocodeArgs, PlacesArgs, RouteArgs, WeatherArgs
 from app.agent.tools.geocode import async_geocode_destination, geocode_destination
+from app.agent.tools.places import async_search_places, search_places
 from app.agent.tools.route import async_get_route_context, get_route_context
 from app.agent.tools.weather import async_get_weather, get_weather
 
@@ -44,6 +45,12 @@ def create_tool_registry(client: Any | None = None) -> dict[str, StructuredTool]
 
     async def _async_route(**kwargs: Any) -> Any:
         return await async_get_route_context(client=client, **kwargs)
+
+    def _sync_places(**kwargs: Any) -> Any:
+        return search_places(client=client, **kwargs)
+
+    async def _async_places(**kwargs: Any) -> Any:
+        return await async_search_places(client=client, **kwargs)
 
     geocode_tool = StructuredTool.from_function(
         func=_sync_geocode,
@@ -82,10 +89,22 @@ def create_tool_registry(client: Any | None = None) -> dict[str, StructuredTool]
         args_schema=RouteArgs,
     )
 
+    places_tool = StructuredTool.from_function(
+        func=_sync_places,
+        coroutine=_async_places,
+        name="search_places",
+        description=(
+            "nearby attractions by category; does not return opening hours, "
+            "prices or bookings unless the provider returns them"
+        ),
+        args_schema=PlacesArgs,
+    )
+
     return {
         "geocode_destination": geocode_tool,
         "get_weather": weather_tool,
         "get_route_context": route_tool,
+        "search_places": places_tool,
     }
 
 
@@ -102,6 +121,10 @@ TOOL_ALIASES: dict[str, str] = {
     "routing": "get_route_context",
     "route_tool": "get_route_context",
     "get_route": "get_route_context",
+    "places": "search_places",
+    "search_places": "search_places",
+    "places_tool": "search_places",
+    "attractions": "search_places",
 }
 
 
