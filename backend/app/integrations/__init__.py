@@ -10,9 +10,14 @@ from app.integrations.openrouteservice import (
 from app.providers.base import (
     AdapterResult,
     GeocodeRequest,
+    PlacesRequest,
     ProviderAdapter,
     RouteRequest,
     WeatherRequest,
+)
+from app.providers.geoapify.client import (
+    GeoapifyPlacesAdapter,
+    GeoapifyPlacesClient,
 )
 from app.providers.open_meteo.client import (
     OpenMeteoClient,
@@ -24,12 +29,15 @@ from app.providers.registry import get_adapter, is_adapter_available
 
 __all__ = [
     "AdapterResult",
+    "GeoapifyPlacesAdapter",
+    "GeoapifyPlacesClient",
     "GeocodeRequest",
     "OpenMeteoClient",
     "OpenMeteoGeocodingAdapter",
     "OpenMeteoWeatherAdapter",
     "OpenRouteServiceClient",
     "OpenRouteServiceRoutingAdapter",
+    "PlacesRequest",
     "ProviderAdapter",
     "RouteNotFoundError",
     "RouteRequest",

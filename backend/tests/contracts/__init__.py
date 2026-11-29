@@ -3,6 +3,7 @@
 from tests.contracts.adapter_contract import (
     ALL_ADAPTER_FACTORIES,
     GEOCODE_FACTORY,
+    PLACES_FACTORY,
     ROUTING_FACTORY,
     WEATHER_FACTORY,
     AdapterTestFactory,
@@ -23,6 +24,7 @@ __all__ = [
     "ALL_ADAPTER_FACTORIES",
     "AdapterTestFactory",
     "GEOCODE_FACTORY",
+    "PLACES_FACTORY",
     "ROUTING_FACTORY",
     "TrackingTransport",
     "WEATHER_FACTORY",

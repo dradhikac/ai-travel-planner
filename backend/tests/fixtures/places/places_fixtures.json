@@ -1,0 +1,143 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Musée du Louvre",
+        "categories": ["tourism", "tourism.attraction", "entertainment.culture"],
+        "lat": 48.8606,
+        "lon": 2.3376,
+        "formatted": "Musée du Louvre, Rue de Rivoli, 75001 Paris, France",
+        "address_line1": "Musée du Louvre",
+        "address_line2": "Rue de Rivoli, 75001 Paris, France",
+        "place_id": "geoapify_place_louvre_001",
+        "datasource": {
+          "sourcename": "openstreetmap",
+          "attribution": "© OpenStreetMap contributors",
+          "license": "Open Database License",
+          "url": "https://www.openstreetmap.org/copyright"
+        }
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [2.3376, 48.8606]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Tour Eiffel",
+        "categories": ["tourism", "tourism.attraction", "tourism.sights"],
+        "lat": 48.8584,
+        "lon": 2.2945,
+        "formatted": "Tour Eiffel, 5 Avenue Anatole France, 75007 Paris, France",
+        "address_line1": "Tour Eiffel",
+        "address_line2": "5 Avenue Anatole France, 75007 Paris, France",
+        "place_id": "geoapify_place_eiffel_002",
+        "datasource": {
+          "sourcename": "openstreetmap",
+          "attribution": "© OpenStreetMap contributors",
+          "license": "Open Database License",
+          "url": "https://www.openstreetmap.org/copyright"
+        }
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [2.2945, 48.8584]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Jardin du Luxembourg",
+        "categories": ["leisure", "leisure.park", "natural"],
+        "lat": 48.8462,
+        "lon": 2.3372,
+        "formatted": "Jardin du Luxembourg, 75006 Paris, France",
+        "address_line1": "Jardin du Luxembourg",
+        "address_line2": "75006 Paris, France",
+        "place_id": "geoapify_place_luxembourg_003",
+        "datasource": {
+          "sourcename": "openstreetmap",
+          "attribution": "© OpenStreetMap contributors",
+          "license": "Open Database License",
+          "url": "https://www.openstreetmap.org/copyright"
+        }
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [2.3372, 48.8462]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Le Procope",
+        "categories": ["catering", "catering.restaurant", "catering.cafe"],
+        "lat": 48.8530,
+        "lon": 2.3388,
+        "formatted": "Le Procope, 13 Rue de l'Ancienne Comédie, 75006 Paris, France",
+        "address_line1": "Le Procope",
+        "address_line2": "13 Rue de l'Ancienne Comédie, 75006 Paris, France",
+        "place_id": "geoapify_place_procope_004",
+        "datasource": {
+          "sourcename": "openstreetmap",
+          "attribution": "© OpenStreetMap contributors",
+          "license": "Open Database License",
+          "url": "https://www.openstreetmap.org/copyright"
+        }
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [2.3388, 48.8530]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Cathédrale Notre-Dame de Paris",
+        "categories": ["heritage", "building.historic", "tourism.attraction"],
+        "lat": 48.8530,
+        "lon": 2.3499,
+        "formatted": "Cathédrale Notre-Dame de Paris, 6 Parvis Notre-Dame, 75004 Paris, France",
+        "address_line1": "Cathédrale Notre-Dame de Paris",
+        "address_line2": "6 Parvis Notre-Dame, 75004 Paris, France",
+        "place_id": "geoapify_place_notredame_005",
+        "datasource": {
+          "sourcename": "openstreetmap",
+          "attribution": "© OpenStreetMap contributors",
+          "license": "Open Database License",
+          "url": "https://www.openstreetmap.org/copyright"
+        }
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [2.3499, 48.8530]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Palais Garnier",
+        "categories": ["entertainment", "entertainment.culture", "tourism.attraction"],
+        "lat": 48.8719,
+        "lon": 2.3316,
+        "formatted": "Palais Garnier, Place de l'Opéra, 75009 Paris, France",
+        "address_line1": "Palais Garnier",
+        "address_line2": "Place de l'Opéra, 75009 Paris, France",
+        "place_id": "geoapify_place_garnier_006",
+        "datasource": {
+          "sourcename": "openstreetmap",
+          "attribution": "© OpenStreetMap contributors",
+          "license": "Open Database License",
+          "url": "https://www.openstreetmap.org/copyright"
+        }
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [2.3316, 48.8719]
+      }
+    }
+  ]
+}
