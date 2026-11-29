@@ -2,6 +2,7 @@
 
 import json
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -11,6 +12,13 @@ import httpx
 
 from app.core.config import Settings, get_settings
 from app.core.retry import RetryPolicy, call_with_retry
+from app.providers.base import (
+    AdapterResult,
+    GeocodeRequest,
+    ProviderAdapter,
+    WeatherRequest,
+)
+from app.providers.errors import ErrorCode, ProviderError
 from app.providers.open_meteo.errors import (
     HttpError,
     MalformedResponseError,
@@ -22,7 +30,7 @@ from app.providers.open_meteo.normalizers import (
     normalize_forecast_response,
     normalize_geocoding_response,
 )
-from app.schemas.provider import GeocodeResult, WeatherSummary
+from app.schemas.provider import GeocodeResult, SourceInfo, WeatherSummary
 
 logger = logging.getLogger(__name__)
 
@@ -322,3 +330,314 @@ async def get_daily_forecast(
         end=end,
         location_name=location_name,
     )
+
+
+class OpenMeteoGeocodingAdapter(
+    ProviderAdapter[GeocodeRequest | str | dict[str, Any], list[GeocodeResult]]
+):
+    """ProviderAdapter implementation for Open-Meteo destination geocoding."""
+
+    name: str = "open_meteo_geocoding"
+    capability: str = "geocode"
+
+    def __init__(
+        self,
+        client: OpenMeteoClient | None = None,
+        settings: Settings | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
+        *,
+        retry_policy: RetryPolicy | None = None,
+        retry_sleep: Callable[[float], Awaitable[None]] | None = None,
+        retry_clock: Callable[[], float] | None = None,
+        retry_random: Callable[[float, float], float] | None = None,
+        retry_on_event: Callable[[int, str, float], None] | None = None,
+    ) -> None:
+        self.settings = settings or (client.settings if client else get_settings())
+        self.client = client or OpenMeteoClient(
+            settings=self.settings,
+            transport=transport,
+            retry_policy=retry_policy,
+            retry_sleep=retry_sleep,
+            retry_clock=retry_clock,
+            retry_random=retry_random,
+            retry_on_event=retry_on_event,
+        )
+
+    @property
+    def timeout(self) -> float:
+        """Total configured HTTP timeout for geocoding requests."""
+        return (
+            self.settings.OPEN_METEO_CONNECT_TIMEOUT_SECONDS
+            + self.settings.OPEN_METEO_READ_TIMEOUT_SECONDS
+        )
+
+    @property
+    def source(self) -> SourceInfo:
+        """SourceInfo template with official Open-Meteo attribution."""
+        is_mock = self.settings.PROVIDER_MODE == "mock"
+        return SourceInfo(
+            provider="Open-Meteo",
+            url=self.settings.OPEN_METEO_GEOCODING_URL,
+            attribution=("Geocoding by Open-Meteo | © OpenStreetMap contributors"),
+            fetched_at=datetime.now(UTC),
+            data_origin="mock" if is_mock else "live",
+        )
+
+    def is_available(self) -> bool:
+        """Open-Meteo geocoding is open-access and requires no credentials."""
+        return True
+
+    async def call(
+        self,
+        request: GeocodeRequest | str | dict[str, Any],
+    ) -> AdapterResult[list[GeocodeResult]]:
+        """Execute geocoding request and return standardized AdapterResult envelope."""
+        # 1. Validate inputs before issuing network request
+        if isinstance(request, GeocodeRequest):
+            query = request.query
+            count = request.count
+        elif isinstance(request, str):
+            query = request
+            count = 5
+        elif isinstance(request, dict):
+            query = request.get("query") or request.get("name") or ""
+            count = request.get("count", 5)
+        elif hasattr(request, "query"):
+            query = request.query
+            count = getattr(request, "count", 5)
+        else:
+            req_type = type(request).__name__
+            raise ProviderError(
+                message=f"Unsupported request type for geocoding: {req_type}",
+                code=ErrorCode.INVALID_REQUEST,
+                provider="Open-Meteo",
+                retryable=False,
+                safe_message="Invalid request type for geocoding.",
+            )
+
+        if not isinstance(query, str) or not query.strip():
+            raise ProviderError(
+                message="Location query cannot be empty.",
+                code=ErrorCode.INVALID_REQUEST,
+                provider="Open-Meteo",
+                retryable=False,
+                safe_message="Location query cannot be empty.",
+            )
+        if not (1 <= count <= 100):
+            raise ProviderError(
+                message=f"Count must be between 1 and 100, got {count}.",
+                code=ErrorCode.INVALID_REQUEST,
+                provider="Open-Meteo",
+                retryable=False,
+                safe_message="Invalid result count requested.",
+            )
+
+        start_time = time.perf_counter()
+        results = await self.client.search_destination(name=query.strip(), count=count)
+        latency = round((time.perf_counter() - start_time) * 1000.0, 2)
+
+        if not results:
+            return AdapterResult(
+                data=None,
+                outcome="empty",
+                source=self.source,
+                fetched_at=datetime.now(UTC),
+                data_origin=self.source.data_origin,
+                attempts=1,
+                latency_ms=latency,
+            )
+
+        top_source = results[0].source
+        return AdapterResult(
+            data=results,
+            outcome="ok",
+            source=top_source,
+            fetched_at=results[0].fetched_at,
+            data_origin=top_source.data_origin,
+            attempts=1,
+            latency_ms=latency,
+        )
+
+    async def search_destination(
+        self,
+        name: str,
+        count: int = 5,
+    ) -> list[GeocodeResult]:
+        """Convenience method delegating to underlying OpenMeteoClient."""
+        return await self.client.search_destination(name=name, count=count)
+
+
+class OpenMeteoWeatherAdapter(
+    ProviderAdapter[WeatherRequest | dict[str, Any], WeatherSummary]
+):
+    """ProviderAdapter implementation for Open-Meteo weather forecasts."""
+
+    name: str = "open_meteo_weather"
+    capability: str = "weather"
+
+    def __init__(
+        self,
+        client: OpenMeteoClient | None = None,
+        settings: Settings | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
+        *,
+        retry_policy: RetryPolicy | None = None,
+        retry_sleep: Callable[[float], Awaitable[None]] | None = None,
+        retry_clock: Callable[[], float] | None = None,
+        retry_random: Callable[[float, float], float] | None = None,
+        retry_on_event: Callable[[int, str, float], None] | None = None,
+    ) -> None:
+        self.settings = settings or (client.settings if client else get_settings())
+        self.client = client or OpenMeteoClient(
+            settings=self.settings,
+            transport=transport,
+            retry_policy=retry_policy,
+            retry_sleep=retry_sleep,
+            retry_clock=retry_clock,
+            retry_random=retry_random,
+            retry_on_event=retry_on_event,
+        )
+
+    @property
+    def timeout(self) -> float:
+        """Total configured HTTP timeout for weather forecast requests."""
+        return (
+            self.settings.OPEN_METEO_CONNECT_TIMEOUT_SECONDS
+            + self.settings.OPEN_METEO_READ_TIMEOUT_SECONDS
+        )
+
+    @property
+    def source(self) -> SourceInfo:
+        """SourceInfo template with official Open-Meteo CC BY 4.0 attribution."""
+        is_mock = self.settings.PROVIDER_MODE == "mock"
+        return SourceInfo(
+            provider="Open-Meteo",
+            url=self.settings.OPEN_METEO_FORECAST_URL,
+            attribution="Weather data by Open-Meteo (open-meteo.com) under CC BY 4.0",
+            fetched_at=datetime.now(UTC),
+            data_origin="mock" if is_mock else "live",
+        )
+
+    def is_available(self) -> bool:
+        """Open-Meteo weather is open-access and requires no credentials."""
+        return True
+
+    async def call(
+        self,
+        request: WeatherRequest | dict[str, Any] | Any,
+    ) -> AdapterResult[WeatherSummary]:
+        """Execute weather request and return standardized AdapterResult envelope."""
+        # 1. Validate inputs before issuing network request
+        if isinstance(request, WeatherRequest):
+            lat = request.latitude
+            lon = request.longitude
+            start = request.start_date
+            end = request.end_date
+            loc = request.location_name
+        elif isinstance(request, dict):
+            try:
+                lat = float(request["latitude"])
+                lon = float(request["longitude"])
+                raw_start = request["start_date"]
+                raw_end = request["end_date"]
+                start = (
+                    raw_start
+                    if isinstance(raw_start, date)
+                    else date.fromisoformat(str(raw_start))
+                )
+                end = (
+                    raw_end
+                    if isinstance(raw_end, date)
+                    else date.fromisoformat(str(raw_end))
+                )
+                loc = request.get("location_name", "Destination")
+            except (KeyError, ValueError, TypeError) as err:
+                raise ProviderError(
+                    message=f"Invalid weather request parameters: {err}",
+                    code=ErrorCode.INVALID_REQUEST,
+                    provider="Open-Meteo",
+                    retryable=False,
+                    safe_message="Invalid weather request parameters.",
+                ) from err
+        elif hasattr(request, "latitude") and hasattr(request, "start_date"):
+            lat = float(request.latitude)
+            lon = float(request.longitude)
+            raw_start = request.start_date
+            raw_end = request.end_date
+            start = (
+                raw_start
+                if isinstance(raw_start, date)
+                else date.fromisoformat(str(raw_start))
+            )
+            end = (
+                raw_end
+                if isinstance(raw_end, date)
+                else date.fromisoformat(str(raw_end))
+            )
+            loc = getattr(request, "location_name", "Destination")
+        else:
+            req_type = type(request).__name__
+            raise ProviderError(
+                message=f"Unsupported request type for weather: {req_type}",
+                code=ErrorCode.INVALID_REQUEST,
+                provider="Open-Meteo",
+                retryable=False,
+                safe_message="Invalid request type for weather.",
+            )
+
+        if not (-90.0 <= lat <= 90.0) or not (-180.0 <= lon <= 180.0) or end < start:
+            raise ProviderError(
+                message="Invalid coordinates or date range for weather forecast.",
+                code=ErrorCode.INVALID_REQUEST,
+                provider="Open-Meteo",
+                retryable=False,
+                safe_message="Invalid coordinates or date range for weather forecast.",
+            )
+
+        start_time = time.perf_counter()
+        summary = await self.client.get_daily_forecast(
+            latitude=lat,
+            longitude=lon,
+            start=start,
+            end=end,
+            location_name=loc,
+        )
+        latency = round((time.perf_counter() - start_time) * 1000.0, 2)
+
+        if not summary.days or len(summary.days) == 0:
+            return AdapterResult(
+                data=None,
+                outcome="empty",
+                source=summary.source,
+                fetched_at=summary.fetched_at,
+                data_origin=summary.data_origin,
+                attempts=1,
+                latency_ms=latency,
+            )
+
+        return AdapterResult(
+            data=summary,
+            outcome="ok",
+            source=summary.source,
+            fetched_at=summary.fetched_at,
+            data_origin=summary.data_origin,
+            attempts=1,
+            latency_ms=latency,
+        )
+
+    async def get_daily_forecast(
+        self,
+        latitude: float,
+        longitude: float,
+        start: date,
+        end: date,
+        location_name: str = "Destination",
+    ) -> WeatherSummary:
+        """Convenience method delegating to underlying OpenMeteoClient."""
+        return await self.client.get_daily_forecast(
+            latitude=latitude,
+            longitude=longitude,
+            start=start,
+            end=end,
+            location_name=location_name,
+        )
