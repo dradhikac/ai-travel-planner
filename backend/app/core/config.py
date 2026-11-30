@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Final, Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Phase 5 Agent Workflow Bounds Constants
@@ -35,6 +35,16 @@ class Settings(BaseSettings):
         "http://127.0.0.1:3000",
     ]
     DATABASE_URL: str | None = None
+
+    # Phase 5 User Identity and Scoping Seam
+    AUTH_MODE: Literal["dev", "disabled-for-tests"] = Field(
+        default="dev",
+        description=(
+            "Authentication mode: 'dev' for deterministic local developer identity "
+            "(PROHIBITED in production), or 'disabled-for-tests' requiring test "
+            "overrides."
+        ),
+    )
 
     # Open-Meteo Provider Settings
     PROVIDER_MODE: Literal["live", "mock"] = "live"
@@ -190,6 +200,16 @@ class Settings(BaseSettings):
                     "specify explicit origins."
                 )
         return origins
+
+    @model_validator(mode="after")
+    def validate_production_auth_mode(self) -> "Settings":
+        if self.APP_ENV == "production" and self.AUTH_MODE == "dev":
+            raise ValueError(
+                "AUTH_MODE 'dev' is strictly prohibited when APP_ENV='production'. "
+                "Development authentication mode provides no identity verification "
+                "and must never be enabled in production environments."
+            )
+        return self
 
 
 @lru_cache
