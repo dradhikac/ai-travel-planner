@@ -20,6 +20,7 @@ def test_default_settings() -> None:
 def test_override_via_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     """Settings must respect environment variable overrides."""
     monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("AUTH_MODE", "disabled-for-tests")
     monkeypatch.setenv("LOG_LEVEL", "WARNING")
     monkeypatch.setenv(
         "CORS_ORIGINS",

@@ -14,6 +14,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if settings is None:
         settings = get_settings()
 
+    if settings.APP_ENV == "production" and settings.AUTH_MODE == "dev":
+        raise RuntimeError(
+            "Application startup aborted: AUTH_MODE='dev' is prohibited when "
+            "APP_ENV='production'. Development authentication mode provides no "
+            "identity verification and must never be enabled in production."
+        )
+
     setup_logging(settings.LOG_LEVEL)
 
     application = FastAPI(

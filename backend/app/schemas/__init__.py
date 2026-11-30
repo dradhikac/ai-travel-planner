@@ -1,5 +1,6 @@
 """Pydantic schemas for request, response, and domain models."""
 
+from app.schemas.auth import CurrentUser
 from app.schemas.errors import (
     ErrorDetail,
     ErrorResponse,
@@ -49,6 +50,7 @@ __all__ = [
     "Activity",
     "ActivityLocation",
     "CostStatus",
+    "CurrentUser",
     "DurationBasis",
     "DurationEstimate",
     "ErrorDetail",
