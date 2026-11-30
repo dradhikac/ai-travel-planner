@@ -84,10 +84,11 @@ def test_always_failing_geocoding_tool_terminates_safely() -> None:
         for w in state.warnings
     )
     # Tool activity captures the sanitized failure and skipped dependent tools
-    assert len(state.tool_activity) == 2
+    assert len(state.tool_activity) == 3
     assert state.tool_activity[0].status == "error"
     assert "destination" in state.tool_activity[0].tool_label.lower()
     assert state.tool_activity[1].status == "skipped"
+    assert state.tool_activity[2].status == "skipped"
 
 
 def test_always_slow_weather_tool_degrades_to_partial() -> None:
@@ -137,9 +138,12 @@ def test_always_slow_weather_tool_degrades_to_partial() -> None:
     assert state.final_response is not None
     assert state.final_response.weather is None
     assert any("weather" in w.lower() for w in state.warnings)
-    # Both tools recorded in activity
-    assert len(state.tool_activity) == 2
-    assert state.tool_activity[1].status == "timeout"
+    # Recorded in activity
+    assert len(state.tool_activity) == 3
+    assert any(
+        a.tool_label == "Weather Forecast" and a.status == "timeout"
+        for a in state.tool_activity
+    )
 
 
 # ==============================================================================

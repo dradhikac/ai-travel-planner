@@ -535,7 +535,11 @@ def check_missing_source_metadata(
     possesses provider, fetched_at, attribution, and data_origin.
     """
     issues: list[ValidationIssue] = []
-    sources = itinerary.sources or []
+    sources = list(itinerary.sources or [])
+    if tool_results:
+        for tr in tool_results:
+            if tr.source and tr.source not in sources:
+                sources.append(tr.source)
 
     for day in itinerary.days:
         for act in day.activities:
