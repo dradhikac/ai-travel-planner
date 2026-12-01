@@ -1,6 +1,7 @@
 """Database session management with lazy engine creation and FastAPI dependencies."""
 
 from collections.abc import Generator
+from contextlib import contextmanager
 from functools import lru_cache
 from typing import Any
 
@@ -25,6 +26,8 @@ def get_engine(settings: Settings | None = None) -> Engine | None:
     connect_args: dict[str, Any] = {}
     if settings.DATABASE_URL.startswith("postgresql"):
         connect_args["connect_timeout"] = 5
+    elif settings.DATABASE_URL.startswith("sqlite"):
+        connect_args["check_same_thread"] = False
 
     return create_engine(
         settings.DATABASE_URL,
@@ -65,3 +68,18 @@ def get_session() -> Generator[Session | None, Any, None]:
         yield session
     finally:
         session.close()
+
+
+@contextmanager
+def transaction_scope(session: Session) -> Generator[Session, None, None]:
+    """Service-layer unit-of-work transaction boundary.
+
+    Repositories must flush work within this scope and must not call commit().
+    Commits once on clean exit; rolls back atomically on any exception.
+    """
+    try:
+        yield session
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
