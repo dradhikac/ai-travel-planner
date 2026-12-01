@@ -92,28 +92,38 @@ def scoped(
 
 def find_unscoped_repository_functions(
     module_or_package: Any,
+    *,
+    require_all_public: bool = False,
 ) -> list[tuple[str, str]]:
     """Introspect a repository module or package to verify user scoping.
 
-    Finds functions that are marked as @user_scoped or operate on user-owned
-    entities but do NOT accept a 'user_id' parameter.
+    Finds functions marked ``@user_scoped`` (and optionally all public functions
+    defined in user-owned repository modules) that lack a ``user_id`` parameter.
 
     Returns:
         A list of (function_name, reason) tuples for any non-compliant functions.
     """
     violations: list[tuple[str, str]] = []
+    module_name = getattr(module_or_package, "__name__", "")
 
     for name, obj in inspect.getmembers(module_or_package, inspect.isfunction):
-        # Only inspect functions defined in this module/package (not imported builtins)
-        if getattr(obj, "__module__", "").startswith("app.repositories"):
-            if getattr(obj, USER_SCOPED_ATTR, False):
+        obj_module = getattr(obj, "__module__", "")
+        # Only inspect functions belonging to app.repositories
+        if obj_module.startswith("app.repositories"):
+            is_tagged = getattr(obj, USER_SCOPED_ATTR, False)
+            is_local_public = (
+                require_all_public
+                and not name.startswith("_")
+                and obj_module == module_name
+            )
+            if is_tagged or is_local_public:
                 sig = inspect.signature(obj)
                 if "user_id" not in sig.parameters:
                     violations.append(
                         (
                             name,
-                            f"Function '{name}' is marked @user_scoped but lacks "
-                            "'user_id' parameter.",
+                            f"Function '{name}' operates on user-scoped repositories "
+                            "but lacks 'user_id' parameter.",
                         )
                     )
 

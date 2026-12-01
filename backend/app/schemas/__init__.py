@@ -40,8 +40,10 @@ from app.schemas.trip import (
     PacePreference,
     TimeOfDay,
     ToolActivity,
+    TripMetadataUpdate,
     TripRequest,
     TripResponse,
+    TripSummaryItem,
 )
 from app.schemas.version import VersionResponse
 
@@ -74,8 +76,10 @@ __all__ = [
     "SourceInfo",
     "TimeOfDay",
     "ToolActivity",
+    "TripMetadataUpdate",
     "TripRequest",
     "TripResponse",
+    "TripSummaryItem",
     "VersionResponse",
     "WeatherDay",
     "WeatherSummary",
