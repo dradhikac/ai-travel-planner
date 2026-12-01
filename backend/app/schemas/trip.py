@@ -3,7 +3,7 @@
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from enum import StrEnum
-from typing import Any
+from typing import Any, ClassVar, Literal
 from uuid import UUID
 
 from pydantic import (
@@ -89,7 +89,7 @@ class TripRequest(BaseModel):
     )
 
     # Injectable today reference for deterministic testing
-    _test_today: date | None = None
+    _test_today: ClassVar[date | None] = None
 
     @classmethod
     def get_today(cls, info: ValidationInfo | None = None) -> date:
@@ -324,7 +324,20 @@ class TripResponse(BaseModel):
             "Workflow execution metadata including repair_attempts and run_status"
         ),
     )
+    title: str | None = Field(
+        default=None,
+        max_length=120,
+        description="Optional user-assigned title for saved trip",
+    )
+    status: Literal["active", "archived"] = Field(
+        default="active",
+        description="Lifecycle status of persisted trip",
+    )
     created_at: datetime
+    updated_at: datetime | None = Field(
+        default=None,
+        description="UTC timestamp of most recent trip metadata update",
+    )
 
     @field_validator("itinerary", mode="before")
     @classmethod
@@ -341,3 +354,95 @@ class TripResponse(BaseModel):
         if v.tzinfo is None:
             return v.replace(tzinfo=UTC)
         return v.astimezone(UTC)
+
+    @field_validator("updated_at", mode="after")
+    @classmethod
+    def ensure_updated_at_utc(cls, v: datetime | None) -> datetime | None:
+        """Ensure optional updated_at timestamp is timezone-aware UTC."""
+        if v is None:
+            return None
+        if v.tzinfo is None:
+            return v.replace(tzinfo=UTC)
+        return v.astimezone(UTC)
+
+
+class TripSummaryItem(BaseModel):
+    """Compact saved trip listing item compatible with Phase 2 frontend contract."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID
+    title: str | None = Field(default=None, max_length=120)
+    destination: str
+    start_date: date
+    end_date: date
+    status: Literal["active", "archived"] = "active"
+    created_at: datetime
+    updated_at: datetime
+
+    @field_validator("created_at", "updated_at", mode="after")
+    @classmethod
+    def ensure_timestamps_utc(cls, v: datetime) -> datetime:
+        """Normalize summary timestamps to timezone-aware UTC."""
+        if v.tzinfo is None:
+            return v.replace(tzinfo=UTC)
+        return v.astimezone(UTC)
+
+
+class TripMetadataUpdate(BaseModel):
+    """Restricted update payload for PATCH /api/trips/{id} (title and status only)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = Field(
+        default=None,
+        max_length=120,
+        description="Optional trip title (send null to clear)",
+    )
+    status: Literal["active", "archived"] | None = Field(
+        default=None,
+        description="Trip lifecycle status ('active' or 'archived')",
+    )
+    expected_updated_at: datetime | None = Field(
+        default=None,
+        description=(
+            "Optional optimistic concurrency timestamp token matching updated_at"
+        ),
+    )
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def validate_title_string(cls, v: object) -> object:
+        """Trim non-null title strings and reject blank whitespace strings."""
+        if isinstance(v, str):
+            trimmed = " ".join(v.strip().split())
+            if not trimmed:
+                raise ValueError(
+                    "Title cannot be blank; omit field or send null to clear"
+                )
+            if len(trimmed) > 120:
+                raise ValueError("Title cannot exceed 120 characters")
+            return trimmed
+        return v
+
+    @field_validator("expected_updated_at", mode="after")
+    @classmethod
+    def ensure_expected_updated_at_utc(cls, v: datetime | None) -> datetime | None:
+        """Normalize optimistic concurrency token to timezone-aware UTC."""
+        if v is None:
+            return None
+        if v.tzinfo is None:
+            return v.replace(tzinfo=UTC)
+        return v.astimezone(UTC)
+
+    @model_validator(mode="after")
+    def validate_updatable_fields_present(self) -> "TripMetadataUpdate":
+        """Require at least one mutable metadata field ('title' or 'status')."""
+        mutable_fields = {"title", "status"}
+        if not (self.model_fields_set & mutable_fields):
+            raise ValueError(
+                "At least one mutable field ('title' or 'status') must be provided"
+            )
+        if "status" in self.model_fields_set and self.status is None:
+            raise ValueError("Field 'status' cannot be null")
+        return self

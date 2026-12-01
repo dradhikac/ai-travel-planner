@@ -240,7 +240,8 @@ All errors conform to the standard error shape:
 | `destination_not_found`| **422** | Open-Meteo geocoding API returned 0 matching locations | `"Unable to geocode destination 'Xyz123'; verify location spelling."` |
 | `provider_unavailable` | **503** | External API network timeout or connection refused | `"Weather service is temporarily unreachable; please try again later."` |
 | `provider_rate_limited`| **503** | External API returned HTTP 429 Too Many Requests | `"External provider rate limit reached. Retry after 60 seconds."` (Includes `details: [{"retry_after": 60}]`) |
-| `trip_not_found` | **404** | Trip ID does not exist in local database | `"Trip with id '...' was not found."` |
+| `trip_not_found` | **404** | Trip ID does not exist, is soft-deleted, or belongs to another user | `"Trip with id '...' was not found."` |
+| `trip_conflict` | **409** | Optimistic concurrency precondition (`If-Match` / `expected_updated_at`) is stale | `"Trip was modified concurrently; refresh and retry with latest updated_at."` |
 | `database_unavailable` | **503** | PostgreSQL connection pool exhausted or down | `"Database service is unavailable."` |
 
 ### Partial Failure Recovery Rule
@@ -254,25 +255,39 @@ All errors conform to the standard error shape:
 ## 7. API Route Endpoints
 
 ### 1. Create Trip (`POST /api/trips`)
-- **Status**: `201 Created`
+- **Status**: `201 Created` (sets `ETag: "<updated_at>"`)
 - **Request Body**: `TripRequest`
 - **Workflow**:
-  1. Validate incoming `TripRequest` schema.
-  2. Call Open-Meteo geocoding to resolve `destination` coordinates.
-  3. Attempt Open-Meteo weather forecast fetch.
-  4. Execute deterministic itinerary generator matching pace, duration, and interests.
-  5. Persist trip record to PostgreSQL via SQLAlchemy.
-  6. Return complete `TripResponse`.
+  1. Resolve authenticated user via `get_current_user` (`CurrentUser`).
+  2. Validate incoming `TripRequest` schema.
+  3. Call Open-Meteo geocoding to resolve `destination` coordinates.
+  4. Attempt Open-Meteo weather forecast fetch (graceful degradation on failure).
+  5. Execute deterministic itinerary generator (Schema v2) matching pace, duration, and interests.
+  6. Persist `trips`, initial `itineraries` snapshot (`version=1`), and sanitized `tool_run_metadata` atomically inside `transaction_scope`.
+  7. Return complete `TripResponse` (including `title`, `status`, `updated_at`).
 
 ### 2. Get Trip by ID (`GET /api/trips/{id}`)
-- **Status**: `200 OK` (or `404 Not Found`)
-- **Response Body**: `TripResponse`
-- **Workflow**: Loads persisted trip from database without re-executing external API calls.
+- **Status**: `200 OK` (sets `ETag: "<updated_at>"`) or `404 trip_not_found`
+- **Response Body**: `TripResponse` (stored v1 itinerary payloads are dynamically upgraded to Schema v2 via `parse_itinerary_payload`).
+- **Workflow**: Loads persisted trip scoped strictly to `current_user.id` and `deleted_at IS NULL`; trips owned by other users return `404 trip_not_found` without leaking existence.
 
-### 3. List Trips (`GET /api/trips?limit=10&offset=0`)
+### 3. List Trips (`GET /api/trips?limit=10&cursor=...&include_archived=false`)
 - **Status**: `200 OK`
-- **Query Parameters**: `limit` (int, default 10, max 50), `offset` (int, default 0).
-- **Response Body**: List of summarized trip metadata (`id`, `destination`, `start_date`, `end_date`, `created_at`).
+- **Query Parameters**:
+  - `limit`: int (`1 <= limit <= 50`, default `10`)
+  - `cursor`: optional opaque keyset pagination token (`(created_at, id)`)
+  - `offset`: optional integer fallback (`>= 0`, default `0`) for legacy clients
+  - `include_archived`: bool (default `false`; soft-deleted trips are always excluded)
+- **Response Body**: JSON array of `TripSummaryItem` (`id`, `title`, `destination`, `start_date`, `end_date`, `status`, `created_at`, `updated_at`), ordered newest first (`created_at DESC, id DESC`).
+- **Response Headers**: `X-Has-More` (`"true"` / `"false"`) and `X-Next-Cursor` (present when additional pages remain). Preserves array response compatibility with existing frontend clients.
+
+### 4. Update Trip Metadata (`PATCH /api/trips/{id}`)
+- **Status**: `200 OK` (sets updated `ETag`), `404 trip_not_found`, `409 trip_conflict`, or `422 validation_error`
+- **Request Body** (`TripMetadataUpdate`, `extra="forbid"`): Mutable fields restricted strictly to `title` (`<= 120` chars or `null` to clear) and `status` (`"active"` | `"archived"`). Optional `expected_updated_at` timestamp or `If-Match` HTTP header triggers optimistic concurrency validation against `trips.updated_at`.
+
+### 5. Soft Delete Trip (`DELETE /api/trips/{id}`)
+- **Status**: `204 No Content` or `404 trip_not_found`
+- **Workflow**: Stamps `deleted_at` in UTC inside `transaction_scope` for trips owned by `current_user.id`. Soft-deleted trips are hidden from all read, list, update, and delete endpoints (`404 trip_not_found`).
 
 ---
 

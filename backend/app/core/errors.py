@@ -22,6 +22,42 @@ STATUS_CODE_MAP = {
 }
 
 
+class DomainAPIError(Exception):
+    """Domain-level API error carrying an explicit machine code and HTTP status."""
+
+    def __init__(
+        self,
+        status_code: int,
+        code: str,
+        message: str,
+        details: list[dict[str, Any]] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+        self.message = message
+        self.details = details
+        self.headers = headers
+
+
+async def domain_api_exception_handler(
+    request: Request, exc: DomainAPIError
+) -> JSONResponse:
+    """Handle domain API exceptions with uniform structured error envelopes."""
+    error_body: dict[str, Any] = {
+        "code": exc.code,
+        "message": exc.message,
+    }
+    if exc.details is not None:
+        error_body["details"] = exc.details
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"error": error_body},
+        headers=exc.headers,
+    )
+
+
 async def http_exception_handler(
     request: Request, exc: StarletteHTTPException
 ) -> JSONResponse:
@@ -78,6 +114,7 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
 
 def register_error_handlers(app: FastAPI) -> None:
     """Register custom exception handlers on FastAPI application."""
+    app.add_exception_handler(DomainAPIError, domain_api_exception_handler)  # type: ignore[arg-type]
     app.add_exception_handler(StarletteHTTPException, http_exception_handler)
     app.add_exception_handler(RequestValidationError, validation_exception_handler)
     app.add_exception_handler(Exception, unhandled_exception_handler)

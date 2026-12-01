@@ -163,7 +163,23 @@ Sanitized audit telemetry for external provider/tool invocations.
 
 ---
 
-## 4. Migration Verification Commands
+## 4. Transaction Boundaries, Repositories & Optimistic Concurrency
+
+### 4.1 Service-Owned Transaction Boundaries (Unit of Work)
+- **Commits Live in Services, Never Repositories**: Repository functions in `backend/app/repositories/trips.py` (`create_trip`, `get_trip`, `list_trips`, `update_trip_metadata`, `soft_delete_trip`) execute `session.add(...)` and `session.flush()` only—they **never** call `session.commit()` or `session.rollback()`.
+- **Atomic Persistence (`transaction_scope`)**: Service operations in `backend/app/services/trips.py` wrap multi-table operations inside `with transaction_scope(session):` (defined in `backend/app/db/session.py`). Creating a trip persists the `trips` row, initial `itineraries` snapshot (`version=1`), and any initial `trip_messages` / `tool_run_metadata` rows in **one database transaction**; any mid-flight exception automatically rolls back every table.
+
+### 4.2 User-Scoped Queries & Non-Leaking 404 Policy
+- Every public repository function on `trips` requires `user_id: UUID` explicitly (`@user_scoped`) and filters SQL queries through `scoped(stmt, user_id)` plus `deleted_at IS NULL`.
+- Cross-user lookups, updates, and deletes return `None` / `False`, which the service maps to HTTP **`404 trip_not_found`** rather than `403`, preventing existence leakage of another user's UUIDs.
+
+### 4.3 Optimistic Concurrency via `updated_at`
+- **Choice**: Trips use `trips.updated_at` (monotonic UTC timestamp serialized in both JSON `updated_at` and HTTP `ETag: "<iso8601>"`) rather than adding a separate mutable trip row counter column (`itineraries.version` remains dedicated exclusively to immutable itinerary snapshots).
+- When `PATCH /api/trips/{id}` includes an `If-Match` header or body field `expected_updated_at`, `update_trip_metadata` compares UTC timestamps against `trips.updated_at`. If stale, the update aborts and returns HTTP **`409 trip_conflict`**. Each committed update advances `updated_at`.
+
+---
+
+## 5. Migration Verification Commands
 
 ### PowerShell (Windows 11)
 ```powershell
